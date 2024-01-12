@@ -51,6 +51,7 @@
 #include <rosgraph_msgs/Clock.h>
 
 #include <std_srvs/Empty.h>
+#include <std_srvs/SetBool.h>
 
 #include "tf/transform_broadcaster.h"
 
@@ -104,11 +105,14 @@ private:
     // Used to remember initial poses for soft reset
     std::vector<Stg::Pose> initial_poses;
     ros::ServiceServer reset_srv_;
+    ros::ServiceServer pause_srv_;
   
     ros::Publisher clock_pub_;
     
     bool isDepthCanonical;
     bool use_model_names;
+
+    bool isPaused; //flag variable for whether stage is paused (initially false)
 
     // A helper function that is executed for each stage model.  We use it
     // to search for models of interest.
@@ -147,6 +151,9 @@ public:
     StageNode(int argc, char** argv, bool gui, const char* fname, bool use_model_names);
     ~StageNode();
 
+    // Getter
+    bool getIsPaused(){ return isPaused; };
+
     // Subscribe to models of interest.  Currently, we find and subscribe
     // to the first 'laser' model and the first 'position' model.  Returns
     // 0 on success (both models subscribed), -1 otherwise.
@@ -164,6 +171,9 @@ public:
 
     // Service callback for soft reset
     bool cb_reset_srv(std_srvs::Empty::Request& request, std_srvs::Empty::Response& response);
+
+    // Service callback for pause/unpause
+    bool cb_pause_srv(std_srvs::SetBool::Request& request, std_srvs::SetBool::Response& response);
 
     // The main simulator object
     Stg::World* world;
@@ -259,7 +269,27 @@ StageNode::cb_reset_srv(std_srvs::Empty::Request& request, std_srvs::Empty::Resp
   return true;
 }
 
-
+bool
+StageNode::cb_pause_srv(std_srvs::SetBool::Request& request, std_srvs::SetBool::Response& response)
+{
+  // Note that when using this, the pause from the GUI shouldn't be used
+  // as the variable is local and there is not corresponding variable in stage.
+  ROS_INFO_STREAM(this->isPaused << " " << (bool)(request.data) << std::endl);
+  if (!(this->isPaused & (bool)(request.data)))
+  {
+      ROS_INFO("Pausing/unpausing stage!");
+      this->world->TogglePause();
+      this->isPaused = !(this->isPaused);
+      response.success = true;
+      response.message = std::string("changed");
+  }
+  else
+  {
+      response.success = false;
+      response.message = std::string("no change");
+  }
+  return true;
+}
 
 void
 StageNode::cmdvelReceived(int idx, const boost::shared_ptr<geometry_msgs::Twist const>& msg)
@@ -284,6 +314,9 @@ StageNode::StageNode(int argc, char** argv, bool gui, const char* fname, bool us
 
     if(!localn.getParam("is_depth_canonical", isDepthCanonical))
         isDepthCanonical = true;
+
+    if(!localn.getParam("is_paused", isPaused))
+        this->isPaused = false; //initially sim running if flag not set
 
     // We'll check the existence of the world file, because libstage doesn't
     // expose its failure to open it.  Could go further with checks (e.g., is
@@ -395,6 +428,7 @@ StageNode::SubscribeModels()
 
     // advertising reset service
     reset_srv_ = n_.advertiseService("reset_positions", &StageNode::cb_reset_srv, this);
+    pause_srv_ = n_.advertiseService("stage/pause", &StageNode::cb_pause_srv, this);
 
     return(0);
 }
@@ -776,8 +810,14 @@ main(int argc, char** argv)
 
     sn.world->Start();
 
+    // if paused set, pause the simulation
+    if (sn.getIsPaused()){
+      sn.world->TogglePause();
+      ROS_INFO("Stage started paused");
+    }
+
     Stg::World::Run();
-    
+
     t.join();
 
     exit(0);
