@@ -50,6 +50,9 @@
 #include <geometry_msgs/Twist.h>
 #include <rosgraph_msgs/Clock.h>
 
+#include <tf2_ros/static_transform_broadcaster.h>
+#include <geometry_msgs/TransformStamped.h>
+
 #include <std_srvs/Empty.h>
 #include <std_srvs/SetBool.h>
 
@@ -68,7 +71,7 @@
 class StageNode
 {
 private:
-
+    tf2_ros::StaticTransformBroadcaster static_broadcaster; // TODO make it static
     // roscpp-related bookkeeping
     ros::NodeHandle n_;
 
@@ -98,6 +101,8 @@ private:
         std::vector<ros::Publisher> laser_pubs; //multiple lasers
 
         ros::Subscriber cmdvel_sub; //one cmd_vel subscriber
+        
+        geometry_msgs::TransformStamped static_transformStamped;
     };
 
     std::vector<StageRobot const *> robotmodels_;
@@ -113,6 +118,8 @@ private:
     bool use_model_names;
 
     bool isPaused; //flag variable for whether stage is paused (initially false)
+    
+    std::string fixed_frame_id; // global frame to connect all odom if separate
 
     // A helper function that is executed for each stage model.  We use it
     // to search for models of interest.
@@ -318,6 +325,8 @@ StageNode::StageNode(int argc, char** argv, bool gui, const char* fname, bool us
     if(!localn.getParam("is_paused", isPaused))
         this->isPaused = false; //initially sim running if flag not set
 
+    if(!localn.getParam("fixed_frame_id", fixed_frame_id)){} // if not set, just empty string
+
     // We'll check the existence of the world file, because libstage doesn't
     // expose its failure to open it.  Could go further with checks (e.g., is
     // it readable by this user).
@@ -396,6 +405,22 @@ StageNode::SubscribeModels()
         new_robot->odom_pub = n_.advertise<nav_msgs::Odometry>(mapName(ODOM, r, static_cast<Stg::Model*>(new_robot->positionmodel)), 10);
         new_robot->ground_truth_pub = n_.advertise<nav_msgs::Odometry>(mapName(BASE_POSE_GROUND_TRUTH, r, static_cast<Stg::Model*>(new_robot->positionmodel)), 10);
         new_robot->cmdvel_sub = n_.subscribe<geometry_msgs::Twist>(mapName(CMD_VEL, r, static_cast<Stg::Model*>(new_robot->positionmodel)), 10, boost::bind(&StageNode::cmdvelReceived, this, r, _1));
+        
+        if (!fixed_frame_id.empty()){
+            new_robot->static_transformStamped.header.stamp = ros::Time::now();
+            new_robot->static_transformStamped.header.frame_id = fixed_frame_id;
+            new_robot->static_transformStamped.child_frame_id = mapName(ODOM, r, static_cast<Stg::Model*>(new_robot->positionmodel));
+            new_robot->static_transformStamped.transform.translation.x = 0.0; // TODO values xyz and rpy from parameters
+            new_robot->static_transformStamped.transform.translation.y = 0.0;
+            new_robot->static_transformStamped.transform.translation.z = 0.0;
+            tf2::Quaternion quat;
+            quat.setRPY(0.0, 0.0, 0.0);
+            new_robot->static_transformStamped.transform.rotation.x = quat.x();
+            new_robot->static_transformStamped.transform.rotation.y = quat.y();
+            new_robot->static_transformStamped.transform.rotation.z = quat.z();
+            new_robot->static_transformStamped.transform.rotation.w = quat.w();
+            this->static_broadcaster.sendTransform(new_robot->static_transformStamped);
+        }		      
 
         for (size_t s = 0;  s < new_robot->lasermodels.size(); ++s)
         {

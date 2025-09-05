@@ -10,6 +10,7 @@ find_package(catkin REQUIRED
     std_msgs
     std_srvs
     tf
+    tf2_ros
 )
 
 find_package(Boost REQUIRED COMPONENTS system thread)
